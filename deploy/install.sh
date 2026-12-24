@@ -13,13 +13,17 @@ ENV_FILE="${ENV_FILE:-/etc/jd-bean-checkin.env}"
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 install -d -m 755 "$APP_DIR"
-install -m 755 "$SRC_DIR/jd_bean.py" "$APP_DIR/jd_bean.py"
+if [[ "$SRC_DIR/jd_bean.py" != "$APP_DIR/jd_bean.py" ]]; then
+  install -m 755 "$SRC_DIR/jd_bean.py" "$APP_DIR/jd_bean.py"
+else
+  chmod 755 "$APP_DIR/jd_bean.py"
+fi
 
-if [[ ! -f "$ENV_FILE" ]]; then
+if [[ "$SRC_DIR/deploy/jd-bean-checkin.env.example" != "$ENV_FILE" && ! -f "$ENV_FILE" ]]; then
   install -m 600 "$SRC_DIR/deploy/jd-bean-checkin.env.example" "$ENV_FILE"
   echo "已生成 $ENV_FILE（权限 600），请先填入真实的 JD_COOKIE。"
 else
-  chmod 600 "$ENV_FILE"
+  [[ -f "$ENV_FILE" ]] && chmod 600 "$ENV_FILE"
   echo "保留现有 $ENV_FILE（权限已设为 600）。"
 fi
 
