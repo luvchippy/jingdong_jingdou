@@ -1,0 +1,13 @@
+[Unit]
+Description=JD daily bean check-in (jd-bean-checkin)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/jd-bean-checkin.env
+ExecStart=/usr/bin/python3 /opt/jd-bean-checkin/jd_bean.py --retries 3 --retry-delay 30 --retry-jitter 5 --account-delay 5
+TimeoutStartSec=30min
+DynamicUser=yes
+NoNewPrivileges=yes
+PrivateTmp=yes

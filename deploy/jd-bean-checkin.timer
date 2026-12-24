@@ -1,0 +1,11 @@
+[Unit]
+Description=Run JD daily bean check-in every morning
+
+[Timer]
+OnCalendar=*-*-* 08:30:00
+RandomizedDelaySec=20min
+Persistent=true
+Unit=jd-bean-checkin.service
+
+[Install]
+WantedBy=timers.target
