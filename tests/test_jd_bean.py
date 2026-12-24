@@ -36,6 +36,8 @@ class MockState:
         self.responses = responses or {}
         self.requests = []
         self.webhooks = []
+        self.userinfo_requests = []
+        self.userinfo = {"retcode": "0", "msg": "success"}
         self.lock = threading.Lock()
 
     def next_payload(self, function_id, cookie):
@@ -57,6 +59,22 @@ class MockState:
 class MockHandler(BaseHTTPRequestHandler):
     def log_message(self, *args):  # 静默测试服务器日志
         pass
+
+    def do_GET(self):
+        parsed = urlparse(self.path)
+        if parsed.path == "/userinfo":
+            self.server.state.userinfo_requests.append(
+                {"cookie": self.headers.get("Cookie", ""), "path": parsed.path}
+            )
+            data = json.dumps(self.server.state.userinfo, ensure_ascii=False).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        self.send_response(404)
+        self.end_headers()
 
     def do_POST(self):
         parsed = urlparse(self.path)
@@ -122,6 +140,7 @@ class MockServerCase(unittest.TestCase):
         for key in list(full_env):
             if key.startswith("JD_"):
                 full_env.pop(key)
+        full_env["JD_USERINFO_URL"] = self.base_url + "/userinfo"
         full_env.update(env or {})
         return subprocess.run(
             [sys.executable, SCRIPT, *args],
@@ -207,6 +226,8 @@ class TestSignFlow(MockServerCase):
 
         function_ids = [item["functionId"] for item in self.server.state.requests]
         self.assertEqual(function_ids, ["signBeanIndex", "signBeanAct"])
+        self.assertEqual(len(self.server.state.userinfo_requests), 1)
+        self.assertEqual(self.server.state.userinfo_requests[0]["cookie"], COOKIE1)
         act_request = self.server.state.requests[1]
         self.assertEqual(act_request["cookie"], COOKIE1)
         self.assertEqual(act_request["params"]["appid"], "ld")
@@ -314,6 +335,36 @@ class TestAuthError(MockServerCase):
         self.assertIn("Cookie 已失效", result.stderr)
         acts = [r for r in self.server.state.requests if r["functionId"] == "signBeanAct"]
         self.assertEqual(len(acts), 1)
+
+
+class TestExpiredByUserinfo(MockServerCase):
+    responses = {
+        "signBeanIndex": [{"code": "0", "data": {"signed": False}}],
+        "signBeanAct": [{"code": "0", "data": {"beanNum": 5}}],
+    }
+
+    def test_userinfo_not_login_stops_before_sign(self):
+        self.server.state.userinfo = {"retcode": "1001", "msg": "not login"}
+        result = self.run_cli(
+            env={"JD_COOKIE": COOKIE1, "JD_API_URL": self.base_url + "/client.action"},
+            args=["--retries", "3", "--retry-delay", "0", "--retry-jitter", "0", "--json"],
+        )
+        self.assertEqual(result.returncode, 1)
+        data = json.loads(result.stdout)
+        self.assertEqual(data["results"][0]["status"], "auth_error")
+        self.assertIn("Cookie 已失效", result.stderr)
+        self.assertEqual(len(self.server.state.userinfo_requests), 1)
+        self.assertEqual(self.server.state.requests, [])
+
+    def test_no_login_check_flag(self):
+        self.server.state.userinfo = {"retcode": "1001", "msg": "not login"}
+        result = self.run_cli(
+            env={"JD_COOKIE": COOKIE1, "JD_API_URL": self.base_url + "/client.action"},
+            args=["--no-login-check", "--retries", "1", "--retry-delay", "0", "--retry-jitter", "0"],
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("获得 5 京豆", result.stdout)
+        self.assertEqual(len(self.server.state.userinfo_requests), 0)
 
 
 class TestThrottledExhausted(MockServerCase):

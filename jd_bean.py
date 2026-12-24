@@ -24,6 +24,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 DEFAULT_API_URL = "https://api.m.jd.com/client.action"
+DEFAULT_USERINFO_URL = "https://me-api.jd.com/user_new/info/GetJDUserInfoUnion"
 DEFAULT_USER_AGENT = (
     "Mozilla/5.0 (iPhone; CPU iPhone OS 15_0 like Mac OS X) "
     "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.0 "
@@ -278,6 +279,39 @@ def extract_message(payload: Dict[str, Any]) -> str:
     return ""
 
 
+def check_login(
+    userinfo_url: str,
+    cookie: str,
+    timeout: float = 15.0,
+) -> Optional[bool]:
+    """只读校验登录态：True=已登录，False=明确未登录，None=无法判断。"""
+    request = urllib.request.Request(
+        userinfo_url,
+        method="GET",
+        headers={
+            "User-Agent": DEFAULT_USER_AGENT,
+            "Cookie": cookie,
+            "Referer": "https://home.m.jd.com/",
+            "Accept": "application/json",
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            raw = response.read(512 * 1024).decode("utf-8", "replace")
+        payload = json.loads(raw)
+    except Exception:  # noqa: BLE001 - 校验接口不可用时不影响主流程
+        return None
+    if not isinstance(payload, dict):
+        return None
+    retcode = str(payload.get("retcode", ""))
+    message = str(payload.get("msg", ""))
+    if retcode == "0":
+        return True
+    if retcode == "1001" or "not login" in message.lower() or "未登录" in message:
+        return False
+    return None
+
+
 def is_auth_error(payload: Dict[str, Any]) -> bool:
     text = _collect_text(payload)
     if any(keyword in text for keyword in AUTH_KEYWORDS):
@@ -344,6 +378,7 @@ def sign_account(
     retry_delay: float = 30.0,
     retry_jitter: float = 5.0,
     timeout: float = 15.0,
+    userinfo_url: Optional[str] = DEFAULT_USERINFO_URL,
     logger: Optional[logging.Logger] = None,
     dry_run: bool = False,
 ) -> AccountResult:
@@ -364,6 +399,21 @@ def sign_account(
             status=STATUS_AUTH,
             message="Cookie 缺少 pt_key 或 pt_pin",
         )
+
+    # 0) 只读校验登录态；明确失效时不再调用签到接口
+    if userinfo_url:
+        login_state = check_login(userinfo_url, cookie, timeout)
+        if login_state is False:
+            logger.error("[%s] Cookie 已失效：京东用户信息接口返回未登录", pin)
+            return AccountResult(
+                pin=pin,
+                status=STATUS_AUTH,
+                message="Cookie 已失效（用户信息接口返回未登录）",
+            )
+        if login_state is True:
+            logger.debug("[%s] 登录态校验通过", pin)
+        else:
+            logger.debug("[%s] 登录态校验不可用，继续签到流程", pin)
 
     # 1) 查询今日状态（仅作参考，不代替 signBeanAct 的最终结果）
     index_resp = call_api(api_url, cookie, "signBeanIndex", SIGN_BODIES[0], timeout)
@@ -530,6 +580,14 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--api-url", default=None,
         help=f"接口地址，默认读取 JD_API_URL 或 {DEFAULT_API_URL}",
     )
+    parser.add_argument(
+        "--userinfo-url", default=None,
+        help=f"登录态校验地址，默认读取 JD_USERINFO_URL 或 {DEFAULT_USERINFO_URL}",
+    )
+    parser.add_argument(
+        "--no-login-check", action="store_true",
+        help="跳过签到前的只读登录态校验",
+    )
     parser.add_argument("--retries", type=int, default=None, help="每个账号最多尝试次数（默认 3）")
     parser.add_argument("--retry-delay", type=float, default=None, help="首次重试等待秒数（默认 30）")
     parser.add_argument("--retry-jitter", type=float, default=None, help="重试随机抖动秒数（默认 5）")
@@ -614,6 +672,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 2
 
     api_url = args.api_url or os.environ.get("JD_API_URL") or DEFAULT_API_URL
+    userinfo_url = args.userinfo_url or os.environ.get("JD_USERINFO_URL") or DEFAULT_USERINFO_URL
+    if args.no_login_check:
+        userinfo_url = None
     retries = args.retries if args.retries is not None else _env_int("JD_RETRIES", 3)
     retry_delay = args.retry_delay if args.retry_delay is not None else _env_float("JD_RETRY_DELAY", 30.0)
     retry_jitter = args.retry_jitter if args.retry_jitter is not None else _env_float("JD_RETRY_JITTER", 5.0)
@@ -644,6 +705,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             retry_delay=retry_delay,
             retry_jitter=retry_jitter,
             timeout=timeout,
+            userinfo_url=userinfo_url,
             logger=logger,
             dry_run=args.dry_run,
         )

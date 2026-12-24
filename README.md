@@ -11,6 +11,7 @@
 - **多账号**：`JD_COOKIE` 中用 `&` 或换行分隔多个账号。
 - **风控重试**：遇到 `402 / 活动现在挤不进去 / VH304 / TI120` 等限流时按指数退避重试，并自动在 App 请求体与 H5 请求体之间切换。
 - **准确分类**：签到成功、今日已签到、Cookie 失效、风控限流、其他失败；返回码和日志都能区分。
+- **签到前登录态校验**：先只读调用 `GetJDUserInfoUnion`，Cookie 明确失效时直接报告，不再请求签到接口。
 - **脱敏日志**：只打印 `jd_d***ne` 形式的账号名，绝不输出 `pt_key`、`pt_pin` 原值。
 - **灵活输出**：默认人类可读报告；`--json` 输出结构化结果，方便接入监控。
 - **可选通知**：`JD_NOTIFY_WEBHOOK` 会在运行结束后 POST 一份摘要。
@@ -75,6 +76,8 @@ Cookie 等同于登录凭证，请只保存在服务器的环境变量或 `chmod
 | `--cookie-file` | — | — | 从文件读取 Cookie（支持 `&` 或换行） |
 | `--env-file` | — | 当前目录 `.env` | 读取 `KEY=VALUE` 配置文件 |
 | `--api-url` | `JD_API_URL` | `https://api.m.jd.com/client.action` | 接口地址（测试时可指向 Mock） |
+| `--userinfo-url` | `JD_USERINFO_URL` | `https://me-api.jd.com/user_new/info/GetJDUserInfoUnion` | 只读登录态校验地址 |
+| `--no-login-check` | — | 关闭 | 跳过签到前的登录态校验 |
 | `--retries` | `JD_RETRIES` | `3` | 每个账号最多尝试次数 |
 | `--retry-delay` | `JD_RETRY_DELAY` | `30` | 首次重试等待秒数，之后翻倍 |
 | `--retry-jitter` | `JD_RETRY_JITTER` | `5` | 重试随机抖动秒数 |
@@ -98,9 +101,10 @@ python3 jd_bean.py --random-delay-max 900
 
 ## 接口与状态判断
 
-1. `signBeanIndex`：查询今天是否已签到（仅作参考，不决定最终结果）。
-2. `signBeanAct`：真正执行签到；默认先用 App 请求体 `{"flag":"cp_sign","version":2,"channel":"签到领京豆"}`，失败重试时切换为 H5 请求体 `{"rpFlag":"{}","pbErrBody":true}`。
-3. 结果分类：
+1. `GetJDUserInfoUnion`：只读校验登录态；`retcode == 0` 视为已登录，`retcode == 1001 / not login` 视为 Cookie 失效并直接结束。
+2. `signBeanIndex`：查询今天是否已签到（仅作参考，不决定最终结果）。
+3. `signBeanAct`：真正执行签到；默认先用 App 请求体 `{"flag":"cp_sign","version":2,"channel":"签到领京豆"}`，失败重试时切换为 H5 请求体 `{"rpFlag":"{}","pbErrBody":true}`。
+4. 结果分类：
    - `success`：`code == "0"`，且无错误码；会从 `beanNum` / `beanCount` / `dailyAward.beanAward.beanCount` 或文案里的 `N 京豆` 提取京豆数。
    - `already_signed`：返回文案含“已签到/已经签到/已领取”或 `data.signed == true`，按成功处理（退出码 0）。
    - `throttled`：`code` 为 `402/429/503`、`errorCode` 为 `VH304/TI120`，或文案含“挤不进去/火爆/人数较多/稍后再试/请求过于频繁”。
@@ -124,6 +128,7 @@ python3 -m unittest discover -s tests -v
 - Cookie 拆分、去重、URL 解码、脱敏
 - 京豆数量提取、返回分类
 - 签到成功 / 已签到（`signBeanIndex` 和 `signBeanAct` 两种路径）
+- 用户信息接口返回未登录时提前结束（不调用签到接口）、`--no-login-check` 跳过校验
 - `402` 风控后重试成功、重试耗尽
 - Cookie 失效不重试
 - 多账号、JSON 输出、Webhook 通知
