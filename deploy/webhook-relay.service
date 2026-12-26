@@ -1,0 +1,16 @@
+[Unit]
+Description=Signed Webhook relay to Cloudflare Workers
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+EnvironmentFile=/etc/webhook-relay.env
+ExecStart=/usr/bin/python3 /opt/webhook-relay/relay.py
+Restart=always
+RestartSec=3
+DynamicUser=yes
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

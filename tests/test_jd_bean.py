@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
 import subprocess
@@ -84,10 +86,12 @@ class MockHandler(BaseHTTPRequestHandler):
         state = self.server.state
 
         if parsed.path == "/hook":
+            headers = {key.lower(): value for key, value in self.headers.items()}
             try:
-                state.webhooks.append(json.loads(raw))
+                payload = json.loads(raw)
             except ValueError:
-                state.webhooks.append({"raw": raw})
+                payload = {"raw": raw}
+            state.webhooks.append({"payload": payload, "headers": headers, "raw": raw})
             data = json.dumps({"ok": True}).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
@@ -248,6 +252,38 @@ class TestSignFlow(MockServerCase):
         self.assertNotIn("FAKE_KEY_ONE", result.stdout)
 
     def test_webhook_notification(self):
+        secret = "test-webhook-secret"
+        result = self.run_cli(
+            env={"JD_COOKIE": COOKIE1, "JD_API_URL": self.base_url + "/client.action"},
+            args=[
+                "--retries", "1", "--retry-delay", "0", "--retry-jitter", "0",
+                "--webhook", self.base_url + "/hook",
+                "--webhook-secret", secret,
+                "--webhook-user-id", "jd-bean-checkin",
+            ],
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(self.server.state.webhooks), 1)
+        hook = self.server.state.webhooks[0]
+        payload = hook["payload"]
+        self.assertEqual(payload["userId"], "jd-bean-checkin")
+        self.assertEqual(payload["contentType"], "text/markdown")
+        self.assertEqual(payload["attachments"], [])
+        self.assertIn("## 京东每日签到", payload["content"])
+        self.assertIn("签到成功，获得 5 京豆", payload["content"])
+        self.assertNotIn("FAKE_KEY_ONE", json.dumps(payload, ensure_ascii=False))
+
+        headers = hook["headers"]
+        timestamp = headers["x-webhook-timestamp"]
+        expected_signature = "sha256=" + hmac.new(
+            secret.encode("utf-8"),
+            f"{timestamp}.{hook['raw']}".encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+        self.assertEqual(headers["x-webhook-signature"], expected_signature)
+        self.assertTrue(headers.get("x-delivery-id"))
+
+    def test_webhook_without_secret_has_no_signature(self):
         result = self.run_cli(
             env={"JD_COOKIE": COOKIE1, "JD_API_URL": self.base_url + "/client.action"},
             args=[
@@ -256,11 +292,9 @@ class TestSignFlow(MockServerCase):
             ],
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(len(self.server.state.webhooks), 1)
         hook = self.server.state.webhooks[0]
-        self.assertEqual(hook["title"], "京东每日签到")
-        self.assertIn("签到成功，获得 5 京豆", hook["content"])
-        self.assertNotIn("FAKE_KEY_ONE", json.dumps(hook, ensure_ascii=False))
+        self.assertNotIn("x-webhook-signature", hook["headers"])
+        self.assertEqual(hook["payload"]["userId"], "jd-bean-checkin")
 
 
 class TestRetryAndErrors(MockServerCase):
