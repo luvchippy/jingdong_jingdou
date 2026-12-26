@@ -63,7 +63,28 @@ python3 jd_bean.py
 
 ### 获取 Cookie
 
-登录京东网页/App 后，从请求头里复制 `Cookie`，必须包含 `pt_key` 和 `pt_pin`。
+Cookie 必须同时包含 `pt_key` 和 `pt_pin`，形如：
+
+```text
+pt_key=AAJ...; pt_pin=jd_xxx;
+```
+
+**有效期说明（重要）**：
+
+- `pt_key` 是京东登录会话凭证，不是永久密钥，失效时间由京东服务端决定，常见约 30 天。
+- 2026 年社区实测：通过手机版网页 `https://m.jd.com` 的「手机号 + 短信验证码」登录签发的 `pt_key`，有效期约 365 天（非官方保证，京东可随时作废）。
+- 2026 年起 PC 扫码登录可能只下发 `pin/thor` 等会话 Cookie，不再签发 `pt_key`；如果在 PC 端拿不到 `pt_key`，请改用手机版网页短信登录。
+- 参考：[908468180/qinglong-JDLogin](https://github.com/908468180/qinglong-JDLogin)、[nevancheung/jd-actions](https://github.com/nevancheung/jd-actions)。
+
+**获取步骤（电脑 Chrome / Edge）**：
+
+1. 打开 `https://m.jd.com`（建议 F12 切换到手机设备视图）。
+2. 点击登录，使用京东账号绑定的手机号 + 短信验证码登录。
+3. 按 F12 → **Network（网络）** → 过滤 `api.m.jd.com` → 点任意请求 → **Request Headers** → 复制 `Cookie` 中的 `pt_key=...` 和 `pt_pin=...`。
+4. 拼接为 `pt_key=...; pt_pin=...;`，写入服务器的 `/etc/jd-bean-checkin.env`（权限 `600`）。
+
+脚本本身不能替代京东登录；Cookie 失效时需要重新登录一次并更新配置。也可以配置 `JD_NOTIFY_WEBHOOK`，让每次失败/风控重试耗尽时收到通知。
+
 Cookie 等同于登录凭证，请只保存在服务器的环境变量或 `chmod 600` 的文件中，切勿提交到 Git。
 
 ## 配置项
