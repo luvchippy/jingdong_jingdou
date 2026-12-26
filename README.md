@@ -74,6 +74,7 @@ pt_key=AAJ...; pt_pin=jd_xxx;
 - `pt_key` 是京东登录会话凭证，不是永久密钥，失效时间由京东服务端决定，常见约 30 天。
 - 2026 年社区实测：通过手机版网页 `https://m.jd.com` 的「手机号 + 短信验证码」登录签发的 `pt_key`，有效期约 365 天（非官方保证，京东可随时作废）。
 - 2026 年起 PC 扫码登录可能只下发 `pin/thor` 等会话 Cookie，不再签发 `pt_key`；如果在 PC 端拿不到 `pt_key`，请改用手机版网页短信登录。
+- 有效期取决于京东服务端识别的**登录渠道/会话**，不是“电脑打开就 30 天、手机打开就 365 天”。用电脑 Chrome 的手机设备模式访问 `m.jd.com` 走短信登录，仍是同一套手机版网页流程；不要跳到 `passport.jd.com` 的 PC 扫码登录。
 - 参考：[908468180/qinglong-JDLogin](https://github.com/908468180/qinglong-JDLogin)、[nevancheung/jd-actions](https://github.com/nevancheung/jd-actions)。
 
 **获取步骤（电脑 Chrome / Edge）**：
@@ -105,7 +106,9 @@ Cookie 等同于登录凭证，请只保存在服务器的环境变量或 `chmod
 | `--timeout` | `JD_TIMEOUT` | `15` | 单次请求超时秒数 |
 | `--random-delay-max` | `JD_RANDOM_DELAY` | `0` | 启动前随机等待的最大秒数 |
 | `--account-delay` | `JD_ACCOUNT_DELAY` | `3` | 多账号之间的等待秒数 |
-| `--webhook` | `JD_NOTIFY_WEBHOOK` | 空 | 结束后 POST `{"title","content"}` |
+| `--webhook` | `JD_NOTIFY_WEBHOOK` | 空 | 结束后发送 Webhook 通知 |
+| `--webhook-secret` | `JD_NOTIFY_SECRET` | 空 | Webhook HMAC-SHA256 签名密钥 |
+| `--webhook-user-id` | `JD_NOTIFY_USER_ID` | `jd-bean-checkin` | Webhook 消息分类 `userId` |
 | `--json` | — | 关闭 | stdout 输出 JSON |
 | `--dry-run` | — | 关闭 | 只检查配置，不发请求 |
 | `--log-file` | — | 空 | 追加写入日志文件 |
@@ -199,13 +202,26 @@ crontab -e
 
 ## 通知 Webhook
 
-设置 `JD_NOTIFY_WEBHOOK` 后，运行结束时向该地址发送：
+设置 `JD_NOTIFY_WEBHOOK` 后，运行结束时向该地址 POST JSON：
 
 ```json
-{"title": "京东每日签到", "content": "===== 京东每日签到结果 =====\n[jd_d***ne] 成功：签到成功，获得 5 京豆\n汇总：..."}
+{
+  "userId": "jd-bean-checkin",
+  "content": "## 京东每日签到\n\n===== 京东每日签到结果 =====\n[jd_d***ne] 成功：签到成功，获得 5 京豆\n汇总：...",
+  "contentType": "text/markdown",
+  "attachments": []
+}
 ```
 
-Webhook 失败只记录 warning，不影响签到退出码。
+如果配置了 `JD_NOTIFY_SECRET`，脚本会用标准库 `hmac` 计算签名并附加请求头：
+
+```text
+X-Webhook-Timestamp: <unix 秒>
+X-Webhook-Signature: sha256=<hex(HMAC-SHA256(secret, timestamp + "." + body))>
+X-Delivery-Id: <uuid>
+```
+
+其中 `body` 就是实际发送的原始 JSON 字符串，签名方式与 Webhook 控制台给出的 Python 模板一致（脚本用 `urllib` 实现，不需要 `requests`）。密钥只从环境变量/受保护的环境文件读取，不会写入日志。Webhook 发送失败只记录 warning，不影响签到退出码。
 
 ## 常见问题
 

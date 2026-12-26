@@ -9,6 +9,8 @@ Cookie 只从环境变量 / 受保护的文件读取，日志只输出脱敏后�
 from __future__ import annotations
 
 import argparse
+import hashlib
+import hmac
 import json
 import logging
 import os
@@ -19,6 +21,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
@@ -500,19 +503,58 @@ def send_webhook(
     content: str,
     timeout: float = 10.0,
     logger: Optional[logging.Logger] = None,
+    secret: Optional[str] = None,
+    user_id: str = "jd-bean-checkin",
 ) -> bool:
+    """按 Webhook 控制台约定发送 Markdown 通知，配置 secret 时附带 HMAC 签名。"""
     logger = logger or logging.getLogger("jd_bean")
-    body = json.dumps({"title": title, "content": content}, ensure_ascii=False).encode("utf-8")
+    body_text = json.dumps(
+        {
+            "userId": user_id or "anonymous",
+            "content": f"## {title}\n\n{content}",
+            "contentType": "text/markdown",
+            "attachments": [],
+        },
+        ensure_ascii=False,
+    )
+    body = body_text.encode("utf-8")
+    headers = {
+        "Content-Type": "application/json",
+        "User-Agent": "jd-bean-checkin/1.0",
+        "X-Delivery-Id": str(uuid.uuid4()),
+    }
+    if secret:
+        timestamp = str(int(time.time()))
+        signature = hmac.new(
+            secret.encode("utf-8"),
+            f"{timestamp}.{body_text}".encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+        headers["X-Webhook-Timestamp"] = timestamp
+        headers["X-Webhook-Signature"] = f"sha256={signature}"
     request = urllib.request.Request(
         url,
         data=body,
         method="POST",
-        headers={"Content-Type": "application/json; charset=utf-8"},
+        headers=headers,
     )
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
-            logger.info("通知 Webhook 已发送：HTTP %s", response.status)
+            response_body = response.read(4096).decode("utf-8", "replace")
+            logger.info(
+                "通知 Webhook 已发送：HTTP %s %s",
+                response.status,
+                response_body[:200],
+            )
             return True
+    except urllib.error.HTTPError as exc:
+        detail = ""
+        try:
+            detail = exc.read(4096).decode("utf-8", "replace")[:300]
+        except Exception:  # noqa: BLE001
+            pass
+        logger.warning("通知 Webhook 返回 HTTP %s：%s", exc.code, detail)
+        return False
     except Exception as exc:  # noqa: BLE001 - 通知失败不影响签到结果
         logger.warning("通知 Webhook 发送失败：%s", exc)
         return False
@@ -606,7 +648,15 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--verbose", action="store_true", help="输出调试日志")
     parser.add_argument(
         "--webhook", default=None,
-        help="可选的通知 Webhook（POST JSON：title/content），默认读取 JD_NOTIFY_WEBHOOK",
+        help="可选的通知 Webhook，默认读取 JD_NOTIFY_WEBHOOK",
+    )
+    parser.add_argument(
+        "--webhook-secret", default=None,
+        help="Webhook HMAC 签名密钥，默认读取 JD_NOTIFY_SECRET",
+    )
+    parser.add_argument(
+        "--webhook-user-id", default=None,
+        help="Webhook userId，默认读取 JD_NOTIFY_USER_ID 或 jd-bean-checkin",
     )
     return parser
 
@@ -686,6 +736,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     )
     account_delay = args.account_delay if args.account_delay is not None else _env_float("JD_ACCOUNT_DELAY", 3.0)
     webhook = args.webhook or os.environ.get("JD_NOTIFY_WEBHOOK", "")
+    webhook_secret = args.webhook_secret or os.environ.get("JD_NOTIFY_SECRET", "")
+    webhook_user_id = (
+        args.webhook_user_id
+        or os.environ.get("JD_NOTIFY_USER_ID", "")
+        or "jd-bean-checkin"
+    )
 
     logger.info("京东每日签到开始：共 %d 个账号", len(cookies))
 
@@ -727,7 +783,15 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(report)
 
     if webhook and not args.dry_run:
-        send_webhook(webhook, "京东每日签到", report, timeout=timeout, logger=logger)
+        send_webhook(
+            webhook,
+            "京东每日签到",
+            report,
+            timeout=timeout,
+            logger=logger,
+            secret=webhook_secret or None,
+            user_id=webhook_user_id,
+        )
 
     return 0 if summary["all_ok"] else 1
 
