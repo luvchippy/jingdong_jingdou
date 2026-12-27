@@ -171,7 +171,7 @@ sudo systemctl start jd-bean-checkin.service
 journalctl -u jd-bean-checkin.service -n 50 --no-pager
 ```
 
-- timer 默认每天 `10:00` 左右触发，`RandomizedDelaySec=15min` 自动错开，避开夜间睡眠时段。
+- timer 默认每天 `20:00` 左右触发，`RandomizedDelaySec=15min` 自动错开，避开夜间睡眠时段。
 - 环境文件权限为 `600`，只存在服务器上。
 - 查看下次执行时间：`systemctl list-timers --all | grep jd-bean`
 - 手动运行：`systemctl start jd-bean-checkin.service`
