@@ -208,6 +208,10 @@ class TestHelpers(unittest.TestCase):
         self.assertEqual(summary["throttled"], 1)
         self.assertFalse(summary["all_ok"])
 
+    def test_default_userinfo_endpoint_is_query_jd_user_info(self):
+        self.assertIn("functionId=queryJDUserInfo", jd_bean.DEFAULT_USERINFO_URL)
+        self.assertIn("appid=jd-cphdeveloper-m", jd_bean.DEFAULT_USERINFO_URL)
+
 
 class TestSignFlow(MockServerCase):
     responses = {
@@ -378,7 +382,7 @@ class TestExpiredByUserinfo(MockServerCase):
     }
 
     def test_userinfo_not_login_stops_before_sign(self):
-        self.server.state.userinfo = {"retcode": "1001", "msg": "not login"}
+        self.server.state.userinfo = {"retcode": "13", "msg": "not login"}
         result = self.run_cli(
             env={"JD_COOKIE": COOKIE1, "JD_API_URL": self.base_url + "/client.action"},
             args=["--retries", "3", "--retry-delay", "0", "--retry-jitter", "0", "--json"],
@@ -391,7 +395,7 @@ class TestExpiredByUserinfo(MockServerCase):
         self.assertEqual(self.server.state.requests, [])
 
     def test_no_login_check_flag(self):
-        self.server.state.userinfo = {"retcode": "1001", "msg": "not login"}
+        self.server.state.userinfo = {"retcode": "13", "msg": "not login"}
         result = self.run_cli(
             env={"JD_COOKIE": COOKIE1, "JD_API_URL": self.base_url + "/client.action"},
             args=["--no-login-check", "--retries", "1", "--retry-delay", "0", "--retry-jitter", "0"],
@@ -399,6 +403,17 @@ class TestExpiredByUserinfo(MockServerCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("获得 5 京豆", result.stdout)
         self.assertEqual(len(self.server.state.userinfo_requests), 0)
+
+    def test_legacy_retcode_1001_also_treated_as_not_login(self):
+        self.server.state.userinfo = {"retcode": "1001", "msg": "not login"}
+        result = self.run_cli(
+            env={"JD_COOKIE": COOKIE1, "JD_API_URL": self.base_url + "/client.action"},
+            args=["--retries", "1", "--retry-delay", "0", "--retry-jitter", "0", "--json"],
+        )
+        self.assertEqual(result.returncode, 1)
+        data = json.loads(result.stdout)
+        self.assertEqual(data["results"][0]["status"], "auth_error")
+        self.assertEqual(self.server.state.requests, [])
 
 
 class TestThrottledExhausted(MockServerCase):
