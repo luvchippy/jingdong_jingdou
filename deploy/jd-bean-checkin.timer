@@ -2,7 +2,7 @@
 Description=Run JD daily bean check-in every morning
 
 [Timer]
-OnCalendar=*-*-* 10:00:00
+OnCalendar=*-*-* 20:00:00
 RandomizedDelaySec=15min
 Persistent=true
 Unit=jd-bean-checkin.service
