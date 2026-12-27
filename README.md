@@ -11,7 +11,7 @@
 - **多账号**：`JD_COOKIE` 中用 `&` 或换行分隔多个账号。
 - **风控重试**：遇到 `402 / 活动现在挤不进去 / VH304 / TI120` 等限流时按指数退避重试，并自动在 App 请求体与 H5 请求体之间切换。
 - **准确分类**：签到成功、今日已签到、Cookie 失效、风控限流、其他失败；返回码和日志都能区分。
-- **签到前登录态校验**：先只读调用 `GetJDUserInfoUnion`，Cookie 明确失效时直接报告，不再请求签到接口。
+- **签到前登录态校验**：先只读调用 `queryJDUserInfo`，Cookie 明确失效时直接报告，不再请求签到接口。
 - **脱敏日志**：只打印 `jd_d***ne` 形式的账号名，绝不输出 `pt_key`、`pt_pin` 原值。
 - **灵活输出**：默认人类可读报告；`--json` 输出结构化结果，方便接入监控。
 - **可选通知**：`JD_NOTIFY_WEBHOOK` 会在运行结束后 POST 一份摘要。
@@ -101,7 +101,7 @@ Cookie 等同于登录凭证，请只保存在服务器的环境变量或 `chmod
 | `--cookie-file` | — | — | 从文件读取 Cookie（支持 `&` 或换行） |
 | `--env-file` | — | 当前目录 `.env` | 读取 `KEY=VALUE` 配置文件 |
 | `--api-url` | `JD_API_URL` | `https://api.m.jd.com/client.action` | 接口地址（测试时可指向 Mock） |
-| `--userinfo-url` | `JD_USERINFO_URL` | `https://me-api.jd.com/user_new/info/GetJDUserInfoUnion` | 只读登录态校验地址 |
+| `--userinfo-url` | `JD_USERINFO_URL` | `https://api.m.jd.com/client.action?functionId=queryJDUserInfo&appid=jd-cphdeveloper-m&body=%7B%7D` | 只读登录态校验地址 |
 | `--no-login-check` | — | 关闭 | 跳过签到前的登录态校验 |
 | `--retries` | `JD_RETRIES` | `3` | 每个账号最多尝试次数 |
 | `--retry-delay` | `JD_RETRY_DELAY` | `30` | 首次重试等待秒数，之后翻倍 |
@@ -128,7 +128,7 @@ python3 jd_bean.py --random-delay-max 900
 
 ## 接口与状态判断
 
-1. `GetJDUserInfoUnion`：只读校验登录态；`retcode == 0` 视为已登录，`retcode == 1001 / not login` 视为 Cookie 失效并直接结束。
+1. `queryJDUserInfo`：只读校验登录态；`retcode == 0` 视为已登录，`retcode == 13 / 1001 / not login` 视为 Cookie 失效并直接结束。2026-12 起旧的 `me-api.jd.com/GetJDUserInfoUnion` 对有效 Cookie 也会返回 `1001 not login`，因此不再使用它。
 2. `signBeanIndex`：查询今天是否已签到（仅作参考，不决定最终结果）。
 3. `signBeanAct`：真正执行签到；默认先用 App 请求体 `{"flag":"cp_sign","version":2,"channel":"签到领京豆"}`，失败重试时切换为 H5 请求体 `{"rpFlag":"{}","pbErrBody":true}`。
 4. 结果分类：
