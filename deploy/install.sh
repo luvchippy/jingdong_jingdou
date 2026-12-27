@@ -13,6 +13,7 @@ ENV_FILE="${ENV_FILE:-/etc/jd-bean-checkin.env}"
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 install -d -m 755 "$APP_DIR"
+chmod 755 "$APP_DIR"
 if [[ "$SRC_DIR/jd_bean.py" != "$APP_DIR/jd_bean.py" ]]; then
   install -m 755 "$SRC_DIR/jd_bean.py" "$APP_DIR/jd_bean.py"
 else
