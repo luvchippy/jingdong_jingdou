@@ -27,7 +27,10 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 DEFAULT_API_URL = "https://api.m.jd.com/client.action"
-DEFAULT_USERINFO_URL = "https://me-api.jd.com/user_new/info/GetJDUserInfoUnion"
+DEFAULT_USERINFO_URL = (
+    "https://api.m.jd.com/client.action"
+    "?functionId=queryJDUserInfo&appid=jd-cphdeveloper-m&body=%7B%7D"
+)
 DEFAULT_USER_AGENT = (
     "Mozilla/5.0 (iPhone; CPU iPhone OS 15_0 like Mac OS X) "
     "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.0 "
@@ -287,7 +290,11 @@ def check_login(
     cookie: str,
     timeout: float = 15.0,
 ) -> Optional[bool]:
-    """只读校验登录态：True=已登录，False=明确未登录，None=无法判断。"""
+    """只读校验登录态：True=已登录，False=明确未登录，None=无法判断。
+
+    使用 queryJDUserInfo（appid=jd-cphdeveloper-m）。2026-12 起旧的
+    me-api.jd.com/GetJDUserInfoUnion 对有效 Cookie 也会返回 1001 not login。
+    """
     request = urllib.request.Request(
         userinfo_url,
         method="GET",
@@ -310,7 +317,7 @@ def check_login(
     message = str(payload.get("msg", ""))
     if retcode == "0":
         return True
-    if retcode == "1001" or "not login" in message.lower() or "未登录" in message:
+    if retcode in ("13", "1001") or "not login" in message.lower() or "未登录" in message:
         return False
     return None
 
